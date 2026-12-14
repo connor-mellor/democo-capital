@@ -1,0 +1,29 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: democo
+---
+# Settings every Python pod gets.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: democo
+data:
+  DATABASE_URL: postgresql://democo:democo@postgres:5432/democo
+  OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+  OTEL_EXPORTER_OTLP_PROTOCOL: http/protobuf
+  DEMOCO_ENV: demo
+  # 1 is the speed of a real model call (seconds per answer). Lower it, for example 0.3, for quicker chats.
+  DEMOCO_MODEL_SPEED: "1"
+  # The model of every agent (latency: Sonnet takes 1.7 times as long as Haiku, Opus 3 times, model.MODEL_WEIGHTS).
+  # DEMOCO_AGENT_MODELS overrides it per agent: Agent=model pairs separated by commas, for example
+  # "PortfolioSpecialist=claude-opus-4-1-20250805,Concierge=claude-sonnet-4-5-20250929". The agents are Concierge, PortfolioSpecialist,
+  # TradesSpecialist, TransfersSpecialist, RebalanceSpecialist and TicketSpecialist. Restart the agent pods after a change
+  # (README.md, "Which agent uses which model", has the commands and the time limits a slow model runs into).
+  DEMOCO_MODEL_NAME: claude-haiku-4-5-20251001
+  DEMOCO_AGENT_MODELS: "Concierge=claude-sonnet-4-5-20250929,PortfolioSpecialist=claude-sonnet-4-5-20250929"
+  # The demo gate (democo/gate.py): a username and password for the web pages and /api (not /otlp). The users are in the Secret `web-gate`
+  # (scripts/gate-users.sh). "off" lets everyone in. Restart the web pod after a change: kubectl -n democo rollout restart deploy/web
+  DEMOCO_GATE_ENABLED: "off"
+  # How long a sign-in lasts, in hours.
+  DEMOCO_GATE_SESSION_HOURS: "12"

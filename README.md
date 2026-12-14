@@ -1,0 +1,47 @@
+# DemoCo Capital
+
+A pretend broker. It has a web app, a chat with a "Concierge" agent, five specialist agents, 22 small services, queues and a load generator that plays 60 customers. Nothing in it reaches a real trading system, bank or model provider: the money, the venue, the bank and the model are all simulated.
+
+| Where | What |
+| --- | --- |
+| `SPEC.md` | The public API, the people and the chat cards |
+| `services/INTERNALS.md` | Tables, queue messages, internal routes and the back-office processes |
+| `services/democo/` | All Python code. One image; `python -m democo.run <service>` starts one service |
+| `services/democo/agents/` | The agent loop, the tools, and `policies.py`: what the scripted model "decides" |
+| `services/democo/model.py` | The simulated model call: tokens, latency, HTTP 429, the context window |
+| `web/` | The React app and its nginx image |
+| `k8s/` | Manifests for the namespace `democo`. `services.generated.yaml` is written by `scripts/render_services.py` |
+
+## People
+
+There are no passwords: the sign-in page lists everyone, and each browser tab keeps its own person.
+
+- Account holders `CUS-0001` to `CUS-0060`
+- Support `SUP-ava`, `SUP-ben`
+- Operations `OPS-kai`, `OPS-mia`: service health, queues, the load generator
+- Compliance `CMP-lee`
+
+## Run it on Kubernetes
+
+```sh
+scripts/build-images.sh        # democo-services:dev and democo-web:dev, saved to .build/
+kubectl apply -k k8s
+```
+
+The web app is a NodePort on 30080.
+
+## Telemetry
+
+The services do not export telemetry. `k8s/config.yaml` sets `OTEL_EXPORTER_OTLP_ENDPOINT` to `http://otel-collector:4318`, and nginx proxies `/otlp/` the same way. There is no collector in this repo.
+
+## The model
+
+No model provider is called. `model.py` `create()` has the request and response shape of the Anthropic Messages API, and `agents/policies.py` decides what the "model" answers from the message and the tool results. The agent loop, the tool calls, the specialists and every back-end request are real, and a model call takes as long as on a real provider. Token counts are computed from the real history, so a long conversation costs more.
+
+## Checks
+
+```sh
+cd services
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt pytest
+DEMOCO_LOCAL=1 .venv/bin/python -m pytest tests -q
+```

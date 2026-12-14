@@ -1,0 +1,19 @@
+# kubectl apply -k k8s
+# The endpoint is set to http://otel-collector:4318. The services do not export yet, and there is no collector in this repo.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: democo
+resources:
+  - config.yaml
+  - postgres.yaml
+  - services.generated.yaml
+  - jobs.yaml
+  - web.yaml
+# No rollback history: Kubernetes keeps up to 10 old ReplicaSets per Deployment at 0 pods, and k8s_cluster reports each of them every
+# minute, to main and to every class team of the fan-out. With 0 a rollout deletes the old one (no `kubectl rollout undo`; redeploy instead).
+patches:
+  - target: {kind: Deployment}
+    patch: |-
+      - op: add
+        path: /spec/revisionHistoryLimit
+        value: 0
