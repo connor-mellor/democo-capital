@@ -1,0 +1,140 @@
+# Refinery: Honeycomb's trace-aware (tail) sampler. The collector (otel-collector.yaml) sends it every span; Refinery holds the spans of a
+# trace until the trace is complete, decides once for the whole trace (rules.yaml below), and sends the kept traces to Honeycomb with
+# their sample rate, so Honeycomb's counts, SLOs and BubbleUp stay right. It has no key of its own: it forwards the key the collector
+# sends (SendKeyMode none), and its own metrics go back through the collector (dataset `metrics`, service.name refinery).
+# One node, so no Redis or peers. A change to the rules is picked up only by a restart: kubectl -n democo rollout restart deploy/refinery
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: refinery
+data:
+  refinery.yaml: |
+    General:
+      ConfigurationVersion: 2
+    Network:
+      ListenAddr: "0.0.0.0:8080"
+      PeerListenAddr: "0.0.0.0:8081"
+      HoneycombAPI: "https://api.honeycomb.io"
+    GRPCServerParameters:
+      Enabled: false
+    PeerManagement:
+      Type: file
+    Collection:
+      AvailableMemory: "512MiB"
+      MaxMemoryPercentage: 75
+    Traces:
+      # Decide 15 s after the root span arrives, not the default 2 s: each service batches its spans for up to 5 s before sending, and
+      # queue work (settlement, notifications, retries) ends after the request that started it.
+      SendDelay: 15s
+      # A trace whose root never arrives is decided after 4 minutes, longer than the slowest chat (about 3 minutes, finding F2).
+      TraceTimeout: 240s
+    RefineryTelemetry:
+      # meta.refinery.reason on every kept span: which rule kept it.
+      AddRuleReasonToTrace: true
+      AddSpanCountToRoot: true
+    OTelMetrics:
+      Enabled: true
+      APIHost: "http://otel-collector:4318"
+      ReportingInterval: 30s
+    Logger:
+      Type: stdout
+      Level: info
+  # First matching rule wins. "Keep" is SampleRate 1. A trace's spans are kept or dropped together.
+  rules.yaml: |
+    RulesVersion: 2
+    Samplers:
+      __default__:
+        RulesBasedSampler:
+          Rules:
+            - Name: keep traces with an error
+              SampleRate: 1
+              Conditions:
+                - {Field: error, Operator: "=", Value: true, Datatype: bool}
+            - Name: keep chats not answered ok (agent_bug, context_overflow, unavailable, tool_timeout_recovered)
+              SampleRate: 1
+              Conditions:
+                - {Field: app.chat.outcome, Operator: "!=", Value: ok}
+            - Name: keep customer gave up (499) and server errors (5xx)
+              SampleRate: 1
+              Conditions:
+                - {Field: http.response.status_code, Operator: ">=", Value: 499, Datatype: int}
+            - Name: keep chats slower than the chat SLO (15 s)
+              SampleRate: 1
+              Scope: span
+              Conditions:
+                - {Field: name, Operator: "=", Value: "POST /api/chat"}
+                - {Field: duration_ms, Operator: ">=", Value: 15000, Datatype: float}
+            - Name: keep queue work that was retried, dead-lettered or held
+              SampleRate: 1
+              Conditions:
+                - {Field: app.queue.outcome, Operator: in, Value: [retry, dead_lettered, held]}
+            - Name: keep queue work slower than the orders SLO (5 s)
+              SampleRate: 1
+              Scope: span
+              Conditions:
+                - {Field: messaging.operation.type, Operator: "=", Value: process}
+                - {Field: duration_ms, Operator: ">=", Value: 5000, Datatype: float}
+            - Name: keep queue work that waited longer than the orders SLO (5 s)
+              SampleRate: 1
+              Conditions:
+                - {Field: app.queue.wait_ms, Operator: ">=", Value: 5000, Datatype: float}
+            - Name: keep whales
+              SampleRate: 1
+              Conditions:
+                - {Field: app.customer.whale, Operator: "=", Value: true, Datatype: bool}
+            - Name: keep every chat (low volume; Honeycomb's AI conversation view needs every turn)
+              SampleRate: 1
+              Conditions:
+                - {Field: gen_ai.conversation.id, Operator: exists}
+            - Name: sample background jobs 1 in 20 (reconciliation, market data)
+              SampleRate: 20
+              Conditions:
+                - {Field: root.service.name, Operator: in, Value: [settlement-service, market-data-service]}
+            - Name: everything else (healthy trades, transfers, page views), about 1 in 10 per kind of request
+              Sampler:
+                EMADynamicSampler:
+                  GoalSampleRate: 10
+                  AdjustmentInterval: 15s
+                  FieldList: [root.service.name, root.name, root.http.response.status_code]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: refinery
+  labels: {app: refinery}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: refinery}
+  template:
+    metadata:
+      labels: {app: refinery}
+    spec:
+      containers:
+        - name: refinery
+          image: honeycombio/refinery:3.5.1
+          imagePullPolicy: IfNotPresent
+          args: ["-c", "/etc/refinery/refinery.yaml", "-r", "/etc/refinery/rules.yaml"]
+          ports: [{containerPort: 8080}, {containerPort: 8081}]
+          readinessProbe:
+            httpGet: {path: /ready, port: 8080}
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: {path: /alive, port: 8080}
+            periodSeconds: 15
+          resources:
+            requests: {cpu: 50m, memory: 128Mi}
+            limits: {memory: 512Mi}
+          volumeMounts:
+            - {name: config, mountPath: /etc/refinery, readOnly: true}
+      volumes:
+        - name: config
+          configMap: {name: refinery}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: refinery
+spec:
+  selector: {app: refinery}
+  ports: [{name: http, port: 8080, targetPort: 8080}]

@@ -3,9 +3,10 @@ import asyncio, contextlib, logging, time
 
 import httpx
 from fastapi import FastAPI, Request
+from opentelemetry import trace
 from fastapi.responses import JSONResponse, Response
 
-from . import config, db, http
+from . import config, db, http, telemetry
 
 log = logging.getLogger("democo")
 
@@ -50,6 +51,10 @@ class _CustomerContext:
         cid, aid = h.get(b"x-customer-id", b"").decode(), h.get(b"x-account-id", b"").decode()
         if not cid:
             return await self.app(scope, receive, send)
+        span = trace.get_current_span()   # the server span: who every request in every service is for
+        span.set_attribute("app.customer_id", cid)
+        if aid:
+            span.set_attribute("app.account_id", aid)
         token = http.customer.set({"customer_id": cid, "account_id": aid})
         try:
             await self.app(scope, receive, send)
@@ -85,7 +90,10 @@ def create_app(workers=(), on_start=None, needs_db=True):
         await db.close_pool()
 
     app = FastAPI(title=service, lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None,
-                  telemetry={"tracing": False, "metrics": False, "logs": False, "operation_spans": False, "auto_configure": False})
+                  # FastAPI's own OpenTelemetry: a server span per request (continuing an incoming traceparent), sent through the
+                  # provider telemetry.setup() made. Not for /healthz, which the kubelet calls every 5 s.
+                  telemetry={"tracing": telemetry.enabled(), "metrics": False, "logs": False, "operation_spans": False, "auto_configure": False,
+                             "exclude": lambda scope: scope.get("path") == "/healthz"})
 
     app.add_middleware(_CustomerContext)
 

@@ -11,7 +11,7 @@ This file is the contract between the parts. The public HTTP API in section 3 is
 - Agents (one Deployment each): `concierge-orchestrator` (the Concierge) and `portfolio-specialist`, `trades-specialist`, `transfers-specialist`, `rebalance-specialist`, `ticket-specialist`. The model is a deterministic scripted model by default, so no provider key is needed.
 - Tool backends: `portfolio-service`, `trades-service`, `transfers-service`, `ticket-status-service`.
 - Back office: `order-router`, `ledger-service`, `compliance-service`, `venue-gateway`, `fraud-service`, `ach-gateway`, `sweep-service`, `wallet-balance-service`, `settlement-service`, `notification-service`, `market-data-service`.
-- `postgres` (state and the message queues), `loadgen` (random chats and transactions). A collector is not part of this repo; the OTLP endpoint is set for one if you deploy it.
+- `postgres` (state and the message queues), `loadgen` (random chats and transactions). `otel-collector` (the OpenTelemetry Collector: receives the traces on port 4318), `refinery` (samples whole traces and sends the kept ones to Honeycomb).
 
 ## 2. People
 

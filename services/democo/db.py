@@ -6,6 +6,10 @@ from psycopg.types.json import Jsonb
 from psycopg_pool import AsyncConnectionPool
 
 from . import config
+from opentelemetry import trace
+from opentelemetry.trace import SpanKind
+
+tracer = trace.get_tracer("democo.db")
 
 log = logging.getLogger("democo.db")
 _pool = None
@@ -42,8 +46,16 @@ def pool():
 async def _run(sql, args, how, quiet=False, delay_s=0.0, attrs=None, latency_s=0.0):
     """delay_s: the statement takes this much longer (a slow database, for the fault flags): pg_sleep on the same connection.
     latency_s: a store that is far away: a wait before a connection is taken, so it holds no connection.
-    quiet is accepted so callers can mark housekeeping queries; it does not change the statement."""
-    del quiet, attrs
+    quiet marks a housekeeping query (polls, heartbeats): it gets no span. attrs go on the query's span."""
+    if quiet:
+        return await _exec(sql, args, how, delay_s, latency_s)
+    op = sql.lstrip().split(None, 1)[0].upper()
+    with tracer.start_as_current_span(op, kind=SpanKind.CLIENT, attributes={
+            "db.system.name": "postgresql", "db.operation.name": op, "db.query.text": sql, **(attrs or {})}):   # %s placeholders: no values
+        return await _exec(sql, args, how, delay_s, latency_s)
+
+
+async def _exec(sql, args, how, delay_s, latency_s):
     if latency_s > 0:
         await asyncio.sleep(latency_s)
     async with _pool.connection() as c:
