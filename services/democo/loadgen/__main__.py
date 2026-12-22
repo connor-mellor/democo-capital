@@ -1,9 +1,11 @@
 import asyncio, logging, time
 
+from .. import telemetry
 from .runner import Settings, serve
 
 
 def main():
+    telemetry.setup()   # before serve() makes its httpx client, so every call to the API starts a trace
     settings = Settings.from_env()
     while True:   # never exits: a crash of the whole loop is logged and the loop starts again
         try:
