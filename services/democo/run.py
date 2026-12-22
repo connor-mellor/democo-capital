@@ -1,7 +1,7 @@
 """Start one service: python -m democo.run <service-name>"""
 import importlib, os, sys
 
-from . import config
+from . import config, telemetry
 
 
 def main(argv=None):
@@ -10,6 +10,7 @@ def main(argv=None):
         sys.exit("usage: python -m democo.run <service>\nservices: " + ", ".join(config.SERVICES))
     name = argv[0]
     os.environ["SERVICE_NAME"] = name
+    telemetry.setup()
     kind, module, port = config.SERVICES[name]
     import uvicorn
     app = importlib.import_module(module).build()

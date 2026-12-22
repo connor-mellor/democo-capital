@@ -32,7 +32,18 @@ The web app is a NodePort on 30080.
 
 ## Telemetry
 
-The services do not export telemetry. `k8s/config.yaml` sets `OTEL_EXPORTER_OTLP_ENDPOINT` to `http://otel-collector:4318`, and nginx proxies `/otlp/` the same way. There is no collector in this repo.
+The services and the load generator send traces to Honeycomb with OpenTelemetry. Each request gets a server span from FastAPI's built-in telemetry, and the calls between services carry the trace on (`democo/telemetry.py`), so a customer's request from the load generator is one trace across every service it touches.
+
+- `k8s/config.yaml` sets `OTEL_EXPORTER_OTLP_ENDPOINT` to `https://api.honeycomb.io`. The ingest key comes from the Secret `honeycomb`; create it from a git-ignored `.env` that holds `HONEYCOMB_API_KEY=...`:
+
+  ```sh
+  kubectl -n democo create secret generic honeycomb --from-env-file=.env
+  kubectl -n democo rollout restart deploy   # pods read the key when they start
+  ```
+
+- Each service is its own dataset, named by `service.name`; `OTEL_RESOURCE_ATTRIBUTES` adds the namespace, deployment and pod.
+- Export is off with `DEMOCO_LOCAL=1` (the tests and `scripts/run-local.sh`) unless `DEMOCO_EXPORT=1` is also set, with the `OTEL_EXPORTER_OTLP_*` variables.
+- nginx proxies `/otlp/` to `http://otel-collector:4318`; there is no collector in this repo yet.
 
 ## The model
 

@@ -5,7 +5,7 @@ import httpx
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response
 
-from . import config, db, http
+from . import config, db, http, telemetry
 
 log = logging.getLogger("democo")
 
@@ -85,7 +85,10 @@ def create_app(workers=(), on_start=None, needs_db=True):
         await db.close_pool()
 
     app = FastAPI(title=service, lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None,
-                  telemetry={"tracing": False, "metrics": False, "logs": False, "operation_spans": False, "auto_configure": False})
+                  # FastAPI's own OpenTelemetry: a server span per request (continuing an incoming traceparent), sent through the
+                  # provider telemetry.setup() made. Not for /healthz, which the kubelet calls every 5 s.
+                  telemetry={"tracing": telemetry.enabled(), "metrics": False, "logs": False, "operation_spans": False, "auto_configure": False,
+                             "exclude": lambda scope: scope.get("path") == "/healthz"})
 
     app.add_middleware(_CustomerContext)
 
