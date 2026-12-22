@@ -1,6 +1,7 @@
 """The handler of the transfers.outbound queue (transfers-service runs it as the worker): limits, screening, risk, then the money moves."""
 from .. import config, db, http, queue
 from ._common import money, notify, request_sweep
+from opentelemetry import trace
 
 DAILY_LIMIT_USD = 25_000
 FRAUD_HOLD_SCORE = 0.8
@@ -21,6 +22,9 @@ async def handle(m):
     if not x:
         return "failed", "transfer_not_found"
     acct, cust, amount, out = x["account_id"], x["customer_id"], x["amount"], x["direction"] == "out"
+    span = trace.get_current_span()   # the process transfers.outbound span
+    span.set_attributes({"app.transfer_id": x["id"], "app.transfer.direction": x["direction"], "app.transfer.amount": float(amount),
+                         "app.transfer.counterparty": x["counterparty"], "app.transfer.approved": bool(p.get("approved"))})
     if x["status"] in ("completed", "returned", "failed"):   # a message that comes twice does not move money twice
         return ("failed", x["reason"]) if x["status"] == "failed" else "completed"
     await queue.set_ticket(m["ticket_id"], "processing", m["attempt"])
@@ -40,6 +44,7 @@ async def handle(m):
             return await reject(x, "aml_not_cleared")
         score = (await http.call("fraud-service", "POST", "/v1/fraud/score-transfer", route="/v1/fraud/score-transfer",
                                  json={"transfer_id": x["id"], "account_id": acct, "amount": amount, "direction": x["direction"]}))["score"]
+        span.set_attribute("app.transfer.risk_score", float(score))
 
         if not p.get("approved") and (amount >= config.HOLD_AMOUNT_USD or score >= FRAUD_HOLD_SCORE):
             reason = f"amount over ${config.HOLD_AMOUNT_USD:,}" if amount >= config.HOLD_AMOUNT_USD else f"risk score {score:.2f}"

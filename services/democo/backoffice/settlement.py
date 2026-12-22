@@ -6,6 +6,7 @@ from pydantic import BaseModel
 from .. import db, faults, queue
 from ..app import create_app
 from ._common import around, outside, start_run
+from opentelemetry import trace
 
 log = logging.getLogger(__name__)
 CHUNK = 10
@@ -124,7 +125,14 @@ async def match_lots(a):
 
 
 async def reconcile(a):
-    """One account against the custodian: our positions, the custodian's, and for Bronze accounts the raw tax lots."""
+    """One account against the custodian: our positions, the custodian's, and for Bronze accounts the raw tax lots. A root span of its own."""
+    with trace.get_tracer("democo.settlement").start_as_current_span("reconcile account", attributes={
+            "app.account_id": a["id"], "app.customer_id": a["customer_id"], "app.customer.plan": a["plan"], "app.account.tax_lots": a["tax_lots"],
+            "app.reconcile.pages": max(1, math.ceil(a["tax_lots"] / PAGE_LOTS)) if a["plan"] == "bronze" else 0}):
+        await _reconcile(a)
+
+
+async def _reconcile(a):
     await db.fetch("SELECT symbol, quantity FROM holdings WHERE account_id = %s", a["id"])
     await outside(around(.06, .35))
     if a["plan"] == "bronze":

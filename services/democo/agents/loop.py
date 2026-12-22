@@ -3,10 +3,14 @@
 """
 import asyncio, dataclasses, logging, time
 
+from opentelemetry import trace
+from opentelemetry.trace import StatusCode
+
 from .. import model
 from . import policies
 
 log = logging.getLogger("democo.agents")
+tracer = trace.get_tracer("democo.agents")
 PRIORITY = ["ok", "error", "tool_timeout_recovered", "context_overflow", "agent_bug"]   # the worst outcome of a turn wins
 MAX_CYCLES = 40
 BUG_ANSWER = ("I couldn't total your positions. An unexpected error ({type}: {message}) happened in my own code after the portfolio data came back, "
@@ -51,6 +55,21 @@ class Result:
 
 
 async def _tool(agent, use):
+    name = use["name"]
+    with tracer.start_as_current_span(f"execute_tool {name}", attributes={
+            "gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": name, "gen_ai.tool.type": "function", "gen_ai.tool.call.id": use["id"],
+            "gen_ai.agent.name": agent.name}) as span:
+        if model.conversation():
+            span.set_attribute(model.CONVERSATION, model.conversation())
+        r = await _run_tool(agent, use)
+        span.set_attribute("app.tool.outcome", r.outcome)
+        if r.error:
+            span.set_attribute("error.type", r.error[0])
+            span.set_status(StatusCode.ERROR, r.error[1][:200])
+        return r
+
+
+async def _run_tool(agent, use):
     name, args = use["name"], use["input"]
     try:
         return await agent.execute(name, args)
@@ -62,8 +81,22 @@ async def _tool(agent, use):
 
 
 async def run(agent, messages, base=None, *, system=None, stall=False, attrs=None, on_start=None):
-    """One agent run for the newest message of `messages`."""
-    del base, attrs, on_start
+    """One agent run for the newest message of `messages`, in a GenAI "invoke_agent <agent>" span. `attrs` go on that span."""
+    del base, on_start
+    with tracer.start_as_current_span(f"invoke_agent {agent.name}", attributes={
+            "gen_ai.operation.name": "invoke_agent", "gen_ai.provider.name": "anthropic", "gen_ai.agent.name": agent.name, **(attrs or {})}) as span:
+        if model.conversation():
+            span.set_attribute(model.CONVERSATION, model.conversation())
+        res = await _run(agent, messages, system, stall)
+        span.set_attributes({"app.chat.outcome": res.outcome, "app.agent.tool_calls": len(res.used)})
+        if res.error:
+            span.set_attribute("error.type", res.error[0])
+        if res.outcome in ("error", "agent_bug", "context_overflow"):
+            span.set_status(StatusCode.ERROR, res.outcome)
+        return res
+
+
+async def _run(agent, messages, system, stall):
     system = system or agent.system
     res, msgs, cycles = Result(), list(messages), 0
     res.started_at = time.time_ns()

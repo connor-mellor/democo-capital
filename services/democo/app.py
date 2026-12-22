@@ -3,6 +3,7 @@ import asyncio, contextlib, logging, time
 
 import httpx
 from fastapi import FastAPI, Request
+from opentelemetry import trace
 from fastapi.responses import JSONResponse, Response
 
 from . import config, db, http, telemetry
@@ -50,6 +51,10 @@ class _CustomerContext:
         cid, aid = h.get(b"x-customer-id", b"").decode(), h.get(b"x-account-id", b"").decode()
         if not cid:
             return await self.app(scope, receive, send)
+        span = trace.get_current_span()   # the server span: who every request in every service is for
+        span.set_attribute("app.customer_id", cid)
+        if aid:
+            span.set_attribute("app.account_id", aid)
         token = http.customer.set({"customer_id": cid, "account_id": aid})
         try:
             await self.app(scope, receive, send)

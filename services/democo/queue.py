@@ -72,8 +72,14 @@ async def _one(queue, handler, m, backoff):
     with tracer.start_as_current_span(f"process {queue}", context=parent, kind=SpanKind.CONSUMER, attributes={
             **_messaging(queue, "process"), "messaging.message.id": str(m["id"]), "app.queue.kind": m["kind"],
             "app.queue.attempt": m["attempt"], "app.queue.replay": bool(m["replay"]), "app.queue.wait_ms": float(m.get("wait_ms") or 0)}) as span:
+        if m["ticket_id"]:
+            span.set_attribute("app.ticket_id", m["ticket_id"])
+        if m["customer_id"]:
+            span.set_attribute("app.customer_id", m["customer_id"])
         outcome, reason, error_type = await _attempt(queue, handler, m, backoff)
         span.set_attribute("app.queue.outcome", outcome)
+        if reason:   # why it was rejected, held, retried or dead-lettered
+            span.set_attribute("app.queue.reason", reason[:200])
         if error_type:
             span.set_attribute("error.type", error_type)
             span.set_status(StatusCode.ERROR, reason)
