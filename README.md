@@ -32,18 +32,19 @@ The web app is a NodePort on 30080.
 
 ## Telemetry
 
-The services and the load generator send traces to Honeycomb with OpenTelemetry. Each request gets a server span from FastAPI's built-in telemetry, and the calls between services carry the trace on (`democo/telemetry.py`), so a customer's request from the load generator is one trace across every service it touches.
+The services and the load generator send traces with OpenTelemetry to an OpenTelemetry Collector in the cluster, which sends them on to Honeycomb. Each request gets a server span from FastAPI's built-in telemetry, and the calls between services carry the trace on (`democo/telemetry.py`), so a customer's request from the load generator is one trace across every service it touches.
 
-- `k8s/config.yaml` sets `OTEL_EXPORTER_OTLP_ENDPOINT` to `https://api.honeycomb.io`. The ingest key comes from the Secret `honeycomb`; create it from a git-ignored `.env` that holds `HONEYCOMB_API_KEY=...`:
+- `k8s/config.yaml` sets `OTEL_EXPORTER_OTLP_ENDPOINT` to `http://otel-collector:4318`, the collector (`k8s/otel-collector.yaml`). It batches the spans, holds them and retries while Honeycomb can't be reached, and is the only pod with the ingest key. The key comes from the Secret `honeycomb`; create it from a git-ignored `.env` that holds `HONEYCOMB_API_KEY=...`:
 
   ```sh
   kubectl -n democo create secret generic honeycomb --from-env-file=.env
-  kubectl -n democo rollout restart deploy   # pods read the key when they start
+  kubectl -n democo rollout restart deploy/otel-collector   # the collector reads the key when it starts
   ```
 
 - Each service is its own dataset, named by `service.name`; `OTEL_RESOURCE_ATTRIBUTES` adds the namespace, deployment and pod.
 - Export is off with `DEMOCO_LOCAL=1` (the tests and `scripts/run-local.sh`) unless `DEMOCO_EXPORT=1` is also set, with the `OTEL_EXPORTER_OTLP_*` variables.
-- nginx proxies `/otlp/` to `http://otel-collector:4318`; there is no collector in this repo yet.
+- nginx proxies `/otlp/` to the collector, for telemetry from the browser (the web app sends none yet).
+- To send straight to Honeycomb without the collector (for example from `scripts/run-local.sh`), set `OTEL_EXPORTER_OTLP_ENDPOINT=https://api.honeycomb.io` and `OTEL_EXPORTER_OTLP_HEADERS=x-honeycomb-team=<key>`.
 
 ## The model
 

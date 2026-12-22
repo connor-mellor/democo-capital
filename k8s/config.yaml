@@ -10,9 +10,10 @@ metadata:
   name: democo
 data:
   DATABASE_URL: postgresql://democo:democo@postgres:5432/democo
-  # Straight to Honeycomb (US). The services and the load generator send traces here, with the key from the Secret `honeycomb`:
+  # The services and the load generator send traces to the collector (k8s/otel-collector.yaml), which sends them on to Honeycomb (US)
+  # with the key from the Secret `honeycomb`:
   #   kubectl -n democo create secret generic honeycomb --from-env-file=.env   (.env holds HONEYCOMB_API_KEY=...)
-  OTEL_EXPORTER_OTLP_ENDPOINT: https://api.honeycomb.io
+  OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
   OTEL_EXPORTER_OTLP_PROTOCOL: http/protobuf
   DEMOCO_ENV: demo
   # 1 is the speed of a real model call (seconds per answer). Lower it, for example 0.3, for quicker chats.

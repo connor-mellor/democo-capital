@@ -1,0 +1,82 @@
+# The OpenTelemetry Collector: every service and the load generator send OTLP/HTTP here (config.yaml OTEL_EXPORTER_OTLP_ENDPOINT),
+# and nginx forwards the web app's /otlp/ here (web.yaml OTLP_UPSTREAM). It is the only pod that holds the Honeycomb key (the Secret
+# `honeycomb`, README.md "Telemetry"), and it sends on to Honeycomb (US).
+#   memory_limiter: refuses data before the pod runs out of memory (the senders retry), instead of being killed.
+#   sending_queue: batches spans into fewer, bigger requests (the exporter's own batching: the batch processor is deprecated), and holds
+#   up to 50,000 in memory while Honeycomb is slow or unreachable; retry_on_failure retries for up to 5 minutes.
+#   OTLP/HTTP to Honeycomb, the same protocol as the services.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: otel-collector
+data:
+  config.yaml: |
+    receivers:
+      otlp:
+        protocols:
+          http: {endpoint: "0.0.0.0:4318"}
+    processors:
+      memory_limiter: {check_interval: 1s, limit_percentage: 80, spike_limit_percentage: 25}
+    exporters:
+      otlp_http/honeycomb:
+        endpoint: "https://api.honeycomb.io"
+        headers: {x-honeycomb-team: "${env:HONEYCOMB_API_KEY}"}
+        sending_queue:
+          enabled: true
+          sizer: items
+          queue_size: 50000
+          batch: {flush_timeout: 1s, min_size: 1024, max_size: 4096}
+        retry_on_failure: {enabled: true, max_elapsed_time: 300s}
+    extensions:
+      health_check: {endpoint: "0.0.0.0:13133"}
+    service:
+      extensions: [health_check]
+      pipelines:
+        traces: {receivers: [otlp], processors: [memory_limiter], exporters: [otlp_http/honeycomb]}
+        logs: {receivers: [otlp], processors: [memory_limiter], exporters: [otlp_http/honeycomb]}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: otel-collector
+  labels: {app: otel-collector}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: otel-collector}
+  template:
+    metadata:
+      labels: {app: otel-collector}
+      # a change to the ConfigMap is picked up only by a restart: kubectl -n democo rollout restart deploy/otel-collector
+    spec:
+      containers:
+        - name: collector
+          image: otel/opentelemetry-collector-contrib:0.167.0
+          imagePullPolicy: IfNotPresent
+          args: ["--config=/etc/otelcol/config.yaml"]
+          env:
+            - name: HONEYCOMB_API_KEY
+              valueFrom: {secretKeyRef: {name: honeycomb, key: HONEYCOMB_API_KEY}}
+          ports: [{containerPort: 4318}, {containerPort: 13133}]
+          readinessProbe:
+            httpGet: {path: /, port: 13133}
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: {path: /, port: 13133}
+            periodSeconds: 15
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {memory: 256Mi}
+          volumeMounts:
+            - {name: config, mountPath: /etc/otelcol, readOnly: true}
+      volumes:
+        - name: config
+          configMap: {name: otel-collector}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: otel-collector
+spec:
+  selector: {app: otel-collector}
+  ports: [{name: otlp-http, port: 4318, targetPort: 4318}]

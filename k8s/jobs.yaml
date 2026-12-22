@@ -47,10 +47,7 @@ spec:
             - name: K8S_NAMESPACE
               valueFrom: {fieldRef: {fieldPath: metadata.namespace}}
             - {name: OTEL_RESOURCE_ATTRIBUTES, value: "k8s.namespace.name=$(K8S_NAMESPACE),k8s.deployment.name=loadgen,k8s.pod.name=$(K8S_POD_NAME)"}
-            # the Honeycomb ingest key, as for the services (scripts/render_services.py)
-            - name: HONEYCOMB_API_KEY
-              valueFrom: {secretKeyRef: {name: honeycomb, key: HONEYCOMB_API_KEY, optional: true}}
-            - {name: OTEL_EXPORTER_OTLP_HEADERS, value: "x-honeycomb-team=$(HONEYCOMB_API_KEY)"}
+            # no Honeycomb key here, as for the services: spans go to the collector (k8s/otel-collector.yaml)
           resources:
             requests: {cpu: 20m, memory: 64Mi}
             limits: {memory: 300Mi}

@@ -36,10 +36,7 @@ spec:
             - name: K8S_NAMESPACE
               valueFrom: {{fieldRef: {{fieldPath: metadata.namespace}}}}
             - {{name: OTEL_RESOURCE_ATTRIBUTES, value: "k8s.namespace.name=$(K8S_NAMESPACE),k8s.deployment.name={name},k8s.pod.name=$(K8S_POD_NAME)"}}
-            # the Honeycomb ingest key; optional, so the pod starts without the Secret (its spans are then refused, and logged)
-            - name: HONEYCOMB_API_KEY
-              valueFrom: {{secretKeyRef: {{name: honeycomb, key: HONEYCOMB_API_KEY, optional: true}}}}
-            - {{name: OTEL_EXPORTER_OTLP_HEADERS, value: "x-honeycomb-team=$(HONEYCOMB_API_KEY)"}}{extra_env}
+            # no Honeycomb key here: spans go to the collector (k8s/otel-collector.yaml), which holds it{extra_env}
           ports: [{{containerPort: 8080}}]
           readinessProbe:
             httpGet: {{path: /healthz, port: 8080}}

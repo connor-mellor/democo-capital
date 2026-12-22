@@ -1,5 +1,6 @@
 # kubectl apply -k k8s
-# The services and the load generator export traces to the endpoint in config.yaml (Honeycomb), with the key from the Secret `honeycomb`.
+# The services and the load generator export traces to the collector (otel-collector.yaml), which sends them to Honeycomb with the key
+# from the Secret `honeycomb`.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: democo
@@ -9,6 +10,7 @@ resources:
   - services.generated.yaml
   - jobs.yaml
   - web.yaml
+  - otel-collector.yaml
 # No rollback history: Kubernetes keeps up to 10 old ReplicaSets per Deployment at 0 pods, and k8s_cluster reports each of them every
 # minute, to main and to every class team of the fan-out. With 0 a rollout deletes the old one (no `kubectl rollout undo`; redeploy instead).
 patches:

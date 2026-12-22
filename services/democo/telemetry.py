@@ -2,8 +2,8 @@
 
 The server spans come from FastAPI's own telemetry (see app.create_app); this module gives them somewhere to go and carries the
 trace on to the next service. Export is off with DEMOCO_LOCAL=1 (tests, scripts/run-local.sh) unless DEMOCO_EXPORT=1.
-Everything else is the standard OTEL_* environment: OTEL_EXPORTER_OTLP_ENDPOINT, OTEL_EXPORTER_OTLP_HEADERS (the Honeycomb
-key, from the Secret `honeycomb`) and OTEL_RESOURCE_ATTRIBUTES (namespace, deployment, pod). A dead endpoint is logged, never raised.
+Everything else is the standard OTEL_* environment: OTEL_EXPORTER_OTLP_ENDPOINT (in the cluster, the collector, which holds the
+Honeycomb key; OTEL_EXPORTER_OTLP_HEADERS for sending straight to Honeycomb) and OTEL_RESOURCE_ATTRIBUTES (namespace, deployment, pod). A dead endpoint is logged, never raised.
 """
 import os
 
