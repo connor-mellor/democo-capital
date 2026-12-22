@@ -1,6 +1,7 @@
 # The OpenTelemetry Collector: every service and the load generator send OTLP/HTTP here (config.yaml OTEL_EXPORTER_OTLP_ENDPOINT),
 # and nginx forwards the web app's /otlp/ here (web.yaml OTLP_UPSTREAM). It is the only pod that holds the Honeycomb key (the Secret
-# `honeycomb`, README.md "Telemetry"), and it sends on to Honeycomb (US).
+# `honeycomb`, README.md "Telemetry"). Traces go to Refinery (refinery.yaml), which samples them and sends them on to Honeycomb (US)
+# with the key the collector sends; logs and metrics go straight to Honeycomb.
 #   memory_limiter: refuses data before the pod runs out of memory (the senders retry), instead of being killed.
 #   sending_queue: batches spans into fewer, bigger requests (the exporter's own batching: the batch processor is deprecated), and holds
 #   up to 50,000 in memory while Honeycomb is slow or unreachable; retry_on_failure retries for up to 5 minutes.
@@ -29,12 +30,21 @@ data:
           queue_size: 50000
           batch: {flush_timeout: 1s, min_size: 1024, max_size: 4096}
         retry_on_failure: {enabled: true, max_elapsed_time: 300s}
+      otlp_http/refinery:
+        endpoint: "http://refinery:8080"
+        headers: {x-honeycomb-team: "${env:HONEYCOMB_API_KEY}"}
+        sending_queue:
+          enabled: true
+          sizer: items
+          queue_size: 50000
+          batch: {flush_timeout: 1s, min_size: 1024, max_size: 4096}
+        retry_on_failure: {enabled: true, max_elapsed_time: 300s}
     extensions:
       health_check: {endpoint: "0.0.0.0:13133"}
     service:
       extensions: [health_check]
       pipelines:
-        traces: {receivers: [otlp], processors: [memory_limiter], exporters: [otlp_http/honeycomb]}
+        traces: {receivers: [otlp], processors: [memory_limiter], exporters: [otlp_http/refinery]}
         logs: {receivers: [otlp], processors: [memory_limiter], exporters: [otlp_http/honeycomb]}
         metrics: {receivers: [otlp], processors: [memory_limiter], exporters: [otlp_http/honeycomb]}
       telemetry:

@@ -32,7 +32,7 @@ The web app is a NodePort on 30080.
 
 ## Telemetry
 
-The services and the load generator send traces with OpenTelemetry to an OpenTelemetry Collector in the cluster, which sends them on to Honeycomb. Each request gets a server span from FastAPI's built-in telemetry, and the calls between services carry the trace on (`democo/telemetry.py`), so a customer's request from the load generator is one trace across every service it touches.
+The services and the load generator send traces with OpenTelemetry to an OpenTelemetry Collector in the cluster. The collector sends the traces through Refinery, Honeycomb's tail sampler, which keeps every trace with a problem and samples the healthy ones, and Refinery sends them on to Honeycomb. Each request gets a server span from FastAPI's built-in telemetry, and the calls between services carry the trace on (`democo/telemetry.py`), so a customer's request from the load generator is one trace across every service it touches.
 
 - `k8s/config.yaml` sets `OTEL_EXPORTER_OTLP_ENDPOINT` to `http://otel-collector:4318`, the collector (`k8s/otel-collector.yaml`). It batches the spans, holds them and retries while Honeycomb can't be reached, and is the only pod with the ingest key. The key comes from the Secret `honeycomb`; create it from a git-ignored `.env` that holds `HONEYCOMB_API_KEY=...`:
 
@@ -43,6 +43,7 @@ The services and the load generator send traces with OpenTelemetry to an OpenTel
 
 - Each service is its own dataset, named by `service.name`; `OTEL_RESOURCE_ATTRIBUTES` adds the namespace, deployment and pod.
 - Export is off with `DEMOCO_LOCAL=1` (the tests and `scripts/run-local.sh`) unless `DEMOCO_EXPORT=1` is also set, with the `OTEL_EXPORTER_OTLP_*` variables.
+- Refinery (`k8s/refinery.yaml`) decides once per trace, about 15 s after the trace's root span arrives. Its rules keep every trace with an error, a 499 or 5xx, a chat outcome other than `ok`, a chat slower than 15 s, queue work that was retried, dead-lettered, held or slower than 5 s, a whale's request, and every chat; they sample background jobs 1 in 20 and the rest about 1 in 10. Each kept span carries its sample rate (Honeycomb weights counts by it) and `meta.refinery.reason`, the rule that kept it. A rules change needs `kubectl -n democo rollout restart deploy/refinery`.
 - The collector reports on itself (spans accepted, sent, refused; queue size) to the Honeycomb dataset `metrics`, `service.name = otel-collector`, every 30 s.
 - nginx proxies `/otlp/` to the collector, for telemetry from the browser (the web app sends none yet).
 - To send straight to Honeycomb without the collector (for example from `scripts/run-local.sh`), set `OTEL_EXPORTER_OTLP_ENDPOINT=https://api.honeycomb.io` and `OTEL_EXPORTER_OTLP_HEADERS=x-honeycomb-team=<key>`.
