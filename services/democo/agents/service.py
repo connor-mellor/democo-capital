@@ -2,9 +2,10 @@
 import asyncio, datetime as dt, hashlib
 
 from fastapi import Request
+from opentelemetry import baggage, context
 from pydantic import BaseModel
 
-from .. import config, faults
+from .. import config, faults, model
 from ..app import ClientGone, create_app, or_disconnect
 from . import cards, loop, policies, tools
 
@@ -76,7 +77,13 @@ def build():
             stall = (body.app_version or config.LATEST_APP_VERSION) == config.LATEST_APP_VERSION and await faults.hit("app_hang_on_send") is not None
             history = as_messages(body.history)
             messages = history + [{"role": "user", "content": body.message}]
-            res = await or_disconnect(request, loop.run(agent, messages, system=system, stall=stall))
+            attrs = {"gen_ai.conversation.id": body.conversation_id, "app.conversation_id": body.conversation_id, "app.client_version": body.app_version or "unknown",
+                     "app.prompt.regressed": regressed, "app.chat.history_messages": len(history)}
+            token = context.attach(baggage.set_baggage(model.CONVERSATION, body.conversation_id))   # sent on to the specialists with the trace
+            try:
+                res = await or_disconnect(request, loop.run(agent, messages, system=system, stall=stall, attrs=attrs))
+            finally:
+                context.detach(token)
             return {"answer": res.answer, "cards": res.cards, "outcome": res.outcome, "tool_calls": res.calls, "trace_id": None}
     else:
 

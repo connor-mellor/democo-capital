@@ -7,6 +7,7 @@ import asyncio, logging, secrets, time, uuid
 
 import httpx
 from fastapi import Depends, Request
+from opentelemetry import trace
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
@@ -113,10 +114,10 @@ async def people():
     global _people, _people_at
     if not _people or time.monotonic() - _people_at > PEOPLE_TTL_S:
         out = {}
-        for r in await db.fetch("SELECT c.id, c.name, c.first_name, c.email, c.whale, a.id AS account_id, (SELECT count(*) FROM holdings h WHERE h.account_id = a.id) AS n "
+        for r in await db.fetch("SELECT c.id, c.name, c.first_name, c.email, c.whale, c.plan, a.id AS account_id, (SELECT count(*) FROM holdings h WHERE h.account_id = a.id) AS n "
                                 "FROM customers c JOIN accounts a ON a.customer_id = c.id ORDER BY c.id", quiet=True):
             out[r["id"]] = {"id": r["id"], "role": "customer", "name": r["name"], "email": r["email"], "note": f"{'Whale: ' if r['whale'] else ''}{r['n']} holdings",
-                            "account_id": r["account_id"], "first_name": r["first_name"]}
+                            "account_id": r["account_id"], "first_name": r["first_name"], "plan": r["plan"], "whale": r["whale"]}
         for r in await db.fetch("SELECT id, name, role, email, hidden FROM staff ORDER BY id", quiet=True):
             out[r["id"]] = {"id": r["id"], "role": r["role"], "name": r["name"], "email": r["email"], "note": r["role"].capitalize(), "hidden": r["hidden"]}
         _people, _people_at = out, time.monotonic()
@@ -145,7 +146,10 @@ def need(*roles):
         p = (await people()).get(s["user_id"]) if s else None
         if not p:
             raise ApiError(401, "unauthorized", "Sign in again.")
+        span = trace.get_current_span()   # who made the request, on the concierge-api server span (ids and plan only: no names or emails, D5)
+        span.set_attributes({"app.user.role": p["role"], "app.user.id": p["id"]})
         if p["role"] == "customer":
+            span.set_attributes({"app.customer_id": p["id"], "app.account_id": p["account_id"], "app.customer.plan": p["plan"], "app.customer.whale": p["whale"]})
             http.customer.set({"customer_id": p["id"], "account_id": p["account_id"]})
         if p["role"] not in roles:
             raise ApiError(403, "forbidden", f"A {p['role']} person may not do this.")
@@ -404,6 +408,8 @@ def build():
         if not text:
             raise ApiError(422, "bad_request", "the message is empty")
         version = request.headers.get("x-app-version")
+        span = trace.get_current_span()
+        span.set_attributes({"app.client_version": version or "unknown", "app.chat.new_conversation": not body.conversation_id, "app.chat.chip": body.chip or "none"})
         cid = body.conversation_id
         if cid:
             if not await db.fetchval("SELECT 1 FROM conversations WHERE id = %s AND customer_id = %s", cid, p["id"]):
@@ -423,7 +429,9 @@ def build():
         try:
             r = await or_disconnect(request, call("concierge-orchestrator", "POST", "/v1/chat", json=ask, timeout=config.HANG_CAP_S + 15, route="/v1/chat"), cap_s=config.HANG_CAP_S)
         except (ServiceError, httpx.HTTPError) as e:
+            span.set_attributes({"app.conversation_id": cid, "app.chat.outcome": "unavailable"})
             raise ApiError(502, "concierge_unavailable", "The Concierge could not answer. Try again.")
+        span.set_attributes({"app.conversation_id": cid, "app.chat.outcome": r["outcome"], "app.chat.tool_calls": len(r["tool_calls"] or [])})
         m = await db.fetchrow(f"INSERT INTO messages (conversation_id, role, text, cards, outcome, trace_id, tool_calls) VALUES (%s, 'assistant', %s, %s, %s, %s, %s) RETURNING {MESSAGE}",
                               cid, r["answer"], db.J(r["cards"]), r["outcome"], r["trace_id"], db.J(r["tool_calls"]))
         await db.execute("UPDATE conversations SET updated_at = now() WHERE id = %s", cid)

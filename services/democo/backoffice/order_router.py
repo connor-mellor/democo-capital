@@ -5,6 +5,7 @@ from .. import db, http, queue
 from ..app import create_app
 from ..http import ServiceError
 from ._common import money, notify, regular_hours, request_sweep
+from opentelemetry import trace
 
 VENUE_LIMIT_S = 6.0
 REASONS = {"insufficient_buying_power": "there is not enough cash in your account", "insufficient_position": "you do not hold that many shares",
@@ -27,6 +28,8 @@ async def order(m):
     if t["status"] in ("filled", "partially_filled", "rejected", "cancelled"):   # a message that comes twice does not trade twice
         return ("failed", t["reject_reason"]) if t["status"] in ("rejected", "cancelled") else "completed"
     buy, qty, sym = t["side"] == "buy", t["quantity"], t["symbol"]
+    span = trace.get_current_span()   # the process orders span
+    span.set_attributes({"app.trade_id": t["id"], "app.order.side": t["side"], "app.order.symbol": sym, "app.order.quantity": qty, "app.order.leg": bool(p.get("leg"))})
     session = "regular" if regular_hours() else "extended"
 
     known = await db.fetchval("SELECT 1 FROM instruments WHERE symbol = %s", sym)
@@ -36,6 +39,7 @@ async def order(m):
         return await reject(t, "unknown_symbol")
     price = (await http.call("market-data-service", "GET", f"/v1/quotes/{sym}", route="/v1/quotes/{symbol}"))["price"]
     notional = round(qty * price, 2)
+    span.set_attribute("app.order.notional", float(notional))
 
     if buy and not p.get("leg"):   # a leg of a rebalance is paid for by the sells of the same plan
         bp = await http.call("ledger-service", "POST", "/v1/ledger/check-buying-power", json={"account_id": t["account_id"], "amount": notional}, route="/v1/ledger/check-buying-power")
