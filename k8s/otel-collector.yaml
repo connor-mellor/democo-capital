@@ -5,6 +5,8 @@
 #   sending_queue: batches spans into fewer, bigger requests (the exporter's own batching: the batch processor is deprecated), and holds
 #   up to 50,000 in memory while Honeycomb is slow or unreachable; retry_on_failure retries for up to 5 minutes.
 #   OTLP/HTTP to Honeycomb, the same protocol as the services.
+#   service.telemetry: the collector's own metrics (spans received, sent, refused, failed; queue size), every 30 s, to its own OTLP
+#   receiver and from there to Honeycomb, dataset `otel-collector`, so the key stays here.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -34,6 +36,16 @@ data:
       pipelines:
         traces: {receivers: [otlp], processors: [memory_limiter], exporters: [otlp_http/honeycomb]}
         logs: {receivers: [otlp], processors: [memory_limiter], exporters: [otlp_http/honeycomb]}
+        metrics: {receivers: [otlp], processors: [memory_limiter], exporters: [otlp_http/honeycomb]}
+      telemetry:
+        resource: {attributes: [{name: service.name, value: otel-collector}]}
+        metrics:
+          level: normal
+          readers:
+            - periodic:
+                interval: 30000
+                exporter:
+                  otlp: {protocol: http/protobuf, endpoint: "http://localhost:4318"}
 ---
 apiVersion: apps/v1
 kind: Deployment

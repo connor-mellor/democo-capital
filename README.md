@@ -43,6 +43,7 @@ The services and the load generator send traces with OpenTelemetry to an OpenTel
 
 - Each service is its own dataset, named by `service.name`; `OTEL_RESOURCE_ATTRIBUTES` adds the namespace, deployment and pod.
 - Export is off with `DEMOCO_LOCAL=1` (the tests and `scripts/run-local.sh`) unless `DEMOCO_EXPORT=1` is also set, with the `OTEL_EXPORTER_OTLP_*` variables.
+- The collector reports on itself (spans accepted, sent, refused; queue size) to the Honeycomb dataset `metrics`, `service.name = otel-collector`, every 30 s.
 - nginx proxies `/otlp/` to the collector, for telemetry from the browser (the web app sends none yet).
 - To send straight to Honeycomb without the collector (for example from `scripts/run-local.sh`), set `OTEL_EXPORTER_OTLP_ENDPOINT=https://api.honeycomb.io` and `OTEL_EXPORTER_OTLP_HEADERS=x-honeycomb-team=<key>`.
 
