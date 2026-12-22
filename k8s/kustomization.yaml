@@ -1,5 +1,5 @@
 # kubectl apply -k k8s
-# The endpoint is set to http://otel-collector:4318. The services do not export yet, and there is no collector in this repo.
+# The services and the load generator export traces to the endpoint in config.yaml (Honeycomb), with the key from the Secret `honeycomb`.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: democo

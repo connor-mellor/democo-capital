@@ -6,7 +6,26 @@ retry, and a call that hangs.
 """
 import asyncio, json, math, os, random, secrets
 
+from opentelemetry import baggage, trace
+from opentelemetry.trace import SpanKind, StatusCode
+
 from . import config, faults
+
+tracer = trace.get_tracer("democo.model")
+CONTENT_LIMIT = 16_000   # characters of message content on a span
+
+
+def capture_content():
+    """The GenAI convention's switch for recording messages on spans (off unless set)."""
+    return os.environ.get("OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT", "").lower() in ("true", "1")
+
+
+def conversation():
+    """The conversation this work is for: W3C baggage the orchestrator sets, which travels with the trace to the specialists."""
+    return baggage.get_baggage(CONVERSATION)
+
+
+CONVERSATION = "gen_ai.conversation.id"
 
 OVERHEAD_TOKENS = {"Concierge": 960}   # the tool definitions and framing of a request; the specialists have fewer tools
 _ALPHABET = "ABCDEFGHJKMNPQRSTVWXYZabcdefghjkmnpqrstvwxyz0123456789"
@@ -64,10 +83,33 @@ async def _wait(seconds):
 
 
 async def create(agent, system, messages, tools, decide, *, stall=False):
-    """One model call. `decide(system, messages, tools)` returns the content blocks of the answer.
+    """One model call, in a GenAI "chat <model>" span. `decide(system, messages, tools)` returns the content blocks of the answer.
     stall: the provider never answers (the caller gives up and cancels). Raises ModelError when the request is rejected."""
-    in_tok = OVERHEAD_TOKENS.get(agent, 620) + max(1, len(jd(parts(messages))) // 4)
     name = config.model_for(agent)
+    with tracer.start_as_current_span(f"chat {name}", kind=SpanKind.CLIENT, attributes={
+            "gen_ai.operation.name": "chat", "gen_ai.provider.name": "anthropic", "gen_ai.request.model": name, "gen_ai.agent.name": agent}) as span:
+        if conversation():
+            span.set_attribute(CONVERSATION, conversation())
+        if capture_content():   # the conversation, never the system prompt (it names the customer)
+            span.set_attribute("gen_ai.input.messages", jd(parts(messages))[:CONTENT_LIMIT])
+        try:
+            reply = await _create(agent, name, system, messages, tools, decide, stall, span)
+        except ModelError as e:
+            span.set_attribute("error.type", e.error_type)
+            span.set_attribute("http.response.status_code", e.status)
+            span.set_status(StatusCode.ERROR, str(e))
+            raise
+        u = reply["usage"]
+        span.set_attributes({"gen_ai.response.model": reply["model"], "gen_ai.response.id": reply["id"], "gen_ai.response.finish_reasons": [reply["stop_reason"]],
+                             "gen_ai.usage.input_tokens": u["input_tokens"], "gen_ai.usage.output_tokens": u["output_tokens"]})
+        if capture_content():
+            out = parts([{"role": "assistant", "content": reply["content"]}])
+            span.set_attribute("gen_ai.output.messages", jd([{**m, "finish_reason": reply["stop_reason"]} for m in out])[:CONTENT_LIMIT])
+        return reply
+
+
+async def _create(agent, name, system, messages, tools, decide, stall, span):
+    in_tok = OVERHEAD_TOKENS.get(agent, 620) + max(1, len(jd(parts(messages))) // 4)
     if stall:
         await asyncio.Event().wait()
     if in_tok > config.CONTEXT_LIMIT_TOKENS:   # rejected before anything is generated
@@ -77,7 +119,8 @@ async def create(agent, system, messages, tools, decide, *, stall=False):
     content = decide(system, messages, tools)
     out_tok = max(1, len(jd(content)) // 4)
     reason = "tool_use" if any(b["type"] == "tool_use" for b in content) else "end_turn"
-    if await faults.hit("model_rate_limit"):
+    if await faults.hit("model_rate_limit"):   # HTTP 429, then a retry after a back-off
+        span.set_attribute("app.model.rate_limited", True)
         await _wait(random.uniform(.06, .15))
         await asyncio.sleep(random.uniform(.5, 1.5) * speed())
     # latency as on a real provider, for Haiku: reading the prompt (about 1 s per 25k input tokens), reasoning over the tool results that just came
