@@ -2,3 +2,7 @@ fastapi==0.163.2
 uvicorn==0.54.0
 httpx==0.28.1
 psycopg[binary,pool]==3.3.9
+# tracing (democo/telemetry.py); the SDK matches the opentelemetry-api that FastAPI already depends on
+opentelemetry-sdk==1.46.2
+opentelemetry-exporter-otlp-proto-http==1.46.2
+opentelemetry-instrumentation-httpx==0.67b2
